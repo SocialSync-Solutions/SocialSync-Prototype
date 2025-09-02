@@ -1,0 +1,88 @@
+{
+  "name": "socialsync-electron",
+  "version": "1.0.0",
+  "description": "SocialSync - Emotion Detection and Therapy Management Application",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "dev": "npm run build:main && electron . --dev",
+    "dev:all": "concurrently \"npm run dev:renderer\" \"npm run dev:electron-wait\"",
+    "dev:renderer": "vite",
+    "dev:electron-wait": "wait-on http://localhost:5173 && npm run dev",
+    "start": "electron .",
+    "build": "npm run build:main && npm run build:renderer",
+    "build:main": "tsc -p tsconfig.main.json",
+    "build:renderer": "vite build",
+    "dist": "electron-builder",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux",
+    "postinstall": "electron-builder install-app-deps",
+    "lint": "eslint . --ext .ts,.tsx",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": ["electron", "react", "typescript", "emotion-detection", "therapy"],
+  "author": "SocialSync Team",
+  "license": "MIT",
+  "devDependencies": {
+    "concurrently": "^8.2.2",
+    "wait-on": "^7.2.0",
+    "@types/node": "^20.10.0",
+    "@types/react": "^18.2.45",
+    "@types/react-dom": "^18.2.18",
+    "@types/react-router-dom": "^5.3.3",
+    "@typescript-eslint/eslint-plugin": "^6.15.0",
+    "@typescript-eslint/parser": "^6.15.0",
+    "@vitejs/plugin-react": "^4.2.1",
+    "electron": "^28.0.0",
+    "electron-builder": "^24.9.1",
+    "eslint": "^8.56.0",
+    "eslint-plugin-react": "^7.33.2",
+    "eslint-plugin-react-hooks": "^4.6.0",
+    "typescript": "^5.3.3",
+    "vite": "^5.0.10",
+    "vite-plugin-electron": "^0.15.4",
+    "vite-plugin-electron-renderer": "^0.14.5"
+  },
+  "dependencies": {
+    "@emotion/react": "^11.11.3",
+    "@emotion/styled": "^11.11.0",
+    "@mui/material": "^5.15.2",
+    "@mui/icons-material": "^5.15.2",
+    "@reduxjs/toolkit": "^2.0.1",
+    "@tensorflow/tfjs": "^4.15.0",
+    "axios": "^1.6.3",
+    "bcryptjs": "^2.4.3",
+    "electron-store": "^8.1.0",
+    "face-api.js": "^0.22.2",
+    "framer-motion": "^10.16.16",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-redux": "^9.0.4",
+    "react-router-dom": "^6.21.1",
+    "react-webcam": "^7.2.0",
+    "socket.io-client": "^4.5.4"
+  },
+  "build": {
+    "appId": "com.socialsync.app",
+    "productName": "SocialSync",
+    "directories": {
+      "output": "dist-electron"
+    },
+    "files": [
+      "dist/**/*",
+      "public/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.medical",
+      "icon": "public/icon.icns"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "public/icon.ico"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "public/icon.png"
+    }
+  }
+}
