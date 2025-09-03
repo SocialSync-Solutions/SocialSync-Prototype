@@ -25,23 +25,32 @@ const Layout: React.FC = () => {
         }}
       >
         <Header />
-        <Container
-          maxWidth={false}
+        <Box
           sx={{
             flexGrow: 1,
+            display: 'flex',
+            justifyContent: 'center',
             py: 3,
             px: { xs: 2, sm: 3, md: 4 },
+            overflow: 'auto',
           }}
         >
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            transition={{ duration: 0.3 }}
+          <Box
+            sx={{
+              width: '100%',
+              maxWidth: '1400px',
+            }}
           >
-            <Outlet />
-          </motion.div>
-        </Container>
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.3 }}
+            >
+              <Outlet />
+            </motion.div>
+          </Box>
+        </Box>
       </Box>
     </Box>
   );

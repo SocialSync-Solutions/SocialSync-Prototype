@@ -199,7 +199,7 @@ const LoginPage: React.FC = () => {
             <Typography variant="body2" color="text.secondary">
               Don't have an account?{' '}
               <Link
-                to="/register"
+                to="/user-type-selection"
                 style={{
                   color: '#71B89A',
                   textDecoration: 'none',
