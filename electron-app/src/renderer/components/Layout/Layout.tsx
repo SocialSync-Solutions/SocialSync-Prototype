@@ -19,9 +19,6 @@ const Layout: React.FC = () => {
           flexGrow: 1,
           display: 'flex',
           flexDirection: 'column',
-          marginLeft: sidebarOpen ? '260px' : '70px',
-          transition: 'margin-left 0.3s ease',
-          width: sidebarOpen ? 'calc(100% - 260px)' : 'calc(100% - 70px)',
         }}
       >
         <Header />

@@ -23,6 +23,8 @@ import HomePage from './pages/HomePage';
 import { EmotionSessionHappyPage, EmotionSessionSadPage, EmotionSessionAnnoyedPage } from './pages/EmotionSessionPage';
 import CameraSessionPage from './pages/CameraSessionPage';
 import ProfileSettingsPage from './pages/ProfileSettingsPage';
+import PreSessionPage from './pages/PreSessionPage';
+import PractitionerLandingPage from './pages/PractitionerLandingPage';
 
 // Components
 import Layout from './components/Layout/Layout';
@@ -88,6 +90,8 @@ const App: React.FC = () => {
             <Route path="/emotion-session/annoyed" element={<EmotionSessionAnnoyedPage />} />
             <Route path="/camera-session" element={<CameraSessionPage />} />
             <Route path="/profile-settings" element={<ProfileSettingsPage />} />
+            <Route path="/pre-session" element={<PreSessionPage />} />
+            <Route path="/practitioner-landing" element={<PractitionerLandingPage />} />
           </Route>
 
           {/* Default route */}
