@@ -120,15 +120,15 @@ const Sidebar: React.FC = () => {
                   height: sidebarOpen ? 40 : 35,
                 }}
               >
-                {user.firstName[0]}
+                {user?.firstName?.[0] || 'U'}
               </Avatar>
               {sidebarOpen && (
                 <Box>
                   <Typography variant="subtitle1" fontWeight="medium">
-                    {user.firstName} {user.lastName}
+                    {user?.firstName || 'User'} {user?.lastName || ''}
                   </Typography>
                   <Typography variant="caption" sx={{ opacity: 0.9 }}>
-                    {user.userType === 'practitioner' ? 'Practitioner' : 'Patient'}
+                    {user?.userType === 'practitioner' ? 'Practitioner' : user?.role || 'Guest'}
                   </Typography>
                 </Box>
               )}

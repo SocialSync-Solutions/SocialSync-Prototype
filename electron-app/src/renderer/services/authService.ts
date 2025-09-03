@@ -84,16 +84,21 @@ class AuthService {
       if (token && userStr) {
         const user = JSON.parse(userStr);
         
-        // Verify token with backend
-        const response = await api.get<User>('/user_info');
-        
-        return { token, user: response };
+        // Try to verify token with backend, but don't fail if backend is down
+        try {
+          const response = await api.get<User>('/user_info');
+          return { token, user: response };
+        } catch (error) {
+          // If backend is down or token is invalid, just return null
+          console.log('Auth check failed, backend might be down');
+          return null;
+        }
       }
       
       return null;
     } catch (error) {
-      // Token is invalid, clear it
-      await this.logout();
+      // Don't logout on error, just return null
+      console.error('Auth check error:', error);
       return null;
     }
   }

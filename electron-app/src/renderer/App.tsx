@@ -24,13 +24,17 @@ const App: React.FC = () => {
   const { isAuthenticated, isLoading } = useSelector((state: RootState) => state.auth);
 
   useEffect(() => {
-    // Listen for navigation events from Electron main process
+    // Listen for navigation events from Electron main process - only set up once
     if (window.electronAPI) {
-      window.electronAPI.onNavigate((route: string) => {
+      const handleNavigate = (route: string) => {
         navigate(route);
-      });
+      };
+      
+      // Add the listener
+      window.electronAPI.onNavigate(handleNavigate);
     }
-  }, [navigate]);
+    // Empty dependency array to ensure this only runs once
+  }, []); // Changed from [navigate] to [] to prevent multiple listeners
 
   if (isLoading) {
     return <LoadingScreen />;

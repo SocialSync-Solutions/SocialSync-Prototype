@@ -2,6 +2,7 @@
 import os
 from flask import Flask, jsonify, request
 from flask_bcrypt import Bcrypt
+from flask_cors import CORS
 from dotenv import load_dotenv
 from models import db  # Import the single db instance
 from models.User import User  # Import the User model
@@ -11,6 +12,9 @@ load_dotenv()
 
 app = Flask(__name__)
 bcrypt = Bcrypt(app)
+
+# Enable CORS for the Electron app
+CORS(app, origins=["http://localhost:5173", "http://localhost:*"])
 
 # Construct the SQLAlchemy Database URI using the environment variables
 user = os.getenv('MYSQL_USER')

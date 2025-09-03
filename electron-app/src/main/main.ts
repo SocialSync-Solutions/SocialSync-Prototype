@@ -42,7 +42,7 @@ function createMainWindow(): void {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, 'preload.js'),
-      webSecurity: !isDevelopment
+      webSecurity: true // Always enable web security for safety
     }
   });
 

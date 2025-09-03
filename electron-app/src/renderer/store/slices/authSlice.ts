@@ -14,7 +14,7 @@ const initialState: AuthState = {
   user: null,
   token: null,
   isAuthenticated: false,
-  isLoading: true,
+  isLoading: false, // Changed from true to false to prevent infinite loading
   error: null,
 };
 
