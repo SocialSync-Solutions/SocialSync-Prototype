@@ -1,0 +1,231 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Virtual Environments
+venv/
+ENV/
+env/
+.venv/
+.ENV/
+.env/
+
+# PyCharm
+.idea/
+
+# VSCode
+.vscode/
+*.code-workspace
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# pyenv
+.python-version
+
+# pipenv
+Pipfile.lock
+
+# poetry
+poetry.lock
+
+# pytest
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# FastAPI
+*.log
+logs/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+postgres_data/
+mysql_data/
+
+# Docker
+docker-compose.override.yml
+.dockerignore
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# OS Files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+
+# Backup files
+*.bak
+*.backup
+*.old
+*.orig
+*.tmp
+
+# IDE
+*.sublime-project
+*.sublime-workspace
+
+# Testing
+coverage.xml
+*.cover
+.coverage.*
+nosetests.xml
+test-reports/
+
+# Documentation
+docs/_build/
+site/
+
+# Secrets
+*.pem
+*.key
+*.cert
+*.crt
+secrets/
+
+# Local development
+local/
+scratch/
+
+# Generated files
+*.pyc
+*.pyo
+
+# Package files
+*.tar.gz
+*.zip
+
+# Node (if frontend is included)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Temporary files
+temp/
+tmp/
+*.temp
+
+# Session files
+sessions/
+flask_session/
+
+# Upload folders
+uploads/
+media/
+
+# Static files (if generated)
+staticfiles/
+static_root/
+
+# Profiling
+*.prof
+*.lprof
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# SageMath parsed files
+*.sage.py
+
+# Spyder project settings
+.spyderproject
+.spyproject
+
+# Rope project settings
+.ropeproject
+
+# mkdocs documentation
+/site
+
+# Django stuff (if applicable)
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Flask stuff (if applicable)
+instance/
+.webassets-cache
+
+# Scrapy stuff (if applicable)
+.scrapy
+
+# Sphinx documentation
+docs/_build/
+
+# PyBuilder
+target/
+
+# IPython
+profile_default/
+ipython_config.py
+
+# pyright
+pyrightconfig.json
+
+# ruff
+.ruff_cache/
+
+# Data files
+*.csv
+*.xlsx
+*.xls
+data/
+
+# Ignore everything in backend root except essentials
+# Uncomment if you want stricter control
+# /*
+# !/.gitignore
+# !/README.md
+# !/start.sh
+# !/Makefile
+# !/docker-compose.yml
+# !/requirements.txt
+# !/services/
+# !/shared/
+# !/database/
+# !/docs/
+# !/scripts/

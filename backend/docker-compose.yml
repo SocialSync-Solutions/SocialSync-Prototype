@@ -1,0 +1,170 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: socialsync-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-socialsync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_DB: ${POSTGRES_DATABASE:-socialsyncdb}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/socialsync_postgres.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-socialsync} -d ${POSTGRES_DATABASE:-socialsyncdb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - socialsync-network
+
+  # Auth Service
+  auth-service:
+    build:
+      context: .
+      dockerfile: services/auth/Dockerfile
+    container_name: socialsync-auth
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-socialsync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_DATABASE: ${POSTGRES_DATABASE:-socialsyncdb}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-your-secret-key-here}
+      JWT_REFRESH_SECRET_KEY: ${JWT_REFRESH_SECRET_KEY:-your-refresh-secret-key-here}
+      DATABASE_ECHO: ${DATABASE_ECHO:-false}
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./services/auth:/app/services/auth
+      - ./shared:/app/shared
+    networks:
+      - socialsync-network
+
+  # Patient Service
+  patient-service:
+    build:
+      context: .
+      dockerfile: services/patient/Dockerfile
+    container_name: socialsync-patient
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-socialsync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_DATABASE: ${POSTGRES_DATABASE:-socialsyncdb}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-your-secret-key-here}
+      DATABASE_ECHO: ${DATABASE_ECHO:-false}
+    ports:
+      - "8002:8002"
+    volumes:
+      - ./services/patient:/app/services/patient
+      - ./shared:/app/shared
+    networks:
+      - socialsync-network
+
+  # Practitioner Service
+  practitioner-service:
+    build:
+      context: .
+      dockerfile: services/practitioner/Dockerfile
+    container_name: socialsync-practitioner
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-socialsync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_DATABASE: ${POSTGRES_DATABASE:-socialsyncdb}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-your-secret-key-here}
+      DATABASE_ECHO: ${DATABASE_ECHO:-false}
+    ports:
+      - "8003:8003"
+    volumes:
+      - ./services/practitioner:/app/services/practitioner
+      - ./shared:/app/shared
+    networks:
+      - socialsync-network
+
+  # Session Service
+  session-service:
+    build:
+      context: .
+      dockerfile: services/session/Dockerfile
+    container_name: socialsync-session
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-socialsync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_DATABASE: ${POSTGRES_DATABASE:-socialsyncdb}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-your-secret-key-here}
+      DATABASE_ECHO: ${DATABASE_ECHO:-false}
+    ports:
+      - "8004:8004"
+    volumes:
+      - ./services/session:/app/services/session
+      - ./shared:/app/shared
+    networks:
+      - socialsync-network
+
+  # API Gateway Service
+  gateway-service:
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    container_name: socialsync-gateway
+    restart: unless-stopped
+    depends_on:
+      - auth-service
+      - patient-service
+      - practitioner-service
+      - session-service
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:8001
+      PATIENT_SERVICE_URL: http://patient-service:8002
+      PRACTITIONER_SERVICE_URL: http://practitioner-service:8003
+      SESSION_SERVICE_URL: http://session-service:8004
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-your-secret-key-here}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./services/gateway:/app/services/gateway
+      - ./shared:/app/shared
+    networks:
+      - socialsync-network
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  socialsync-network:
+    driver: bridge

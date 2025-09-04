@@ -1,6 +1,0 @@
-
-
-endpoint url:
-
-https://socialsync-434423.wl.r.appspot.com
-
