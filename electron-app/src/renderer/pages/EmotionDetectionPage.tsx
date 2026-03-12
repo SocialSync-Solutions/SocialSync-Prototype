@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Box,
   Typography,
@@ -13,7 +13,6 @@ import {
   Slider,
   FormControlLabel,
   Switch,
-  CircularProgress,
 } from '@mui/material';
 import {
   VideocamOff as CameraOffIcon,
@@ -53,46 +52,68 @@ ChartJS.register(
   Title
 );
 
+// ── Constants matching the trained model ──────────────────────────────────
+const CLASS_NAMES = ['Annoyed', 'Happiness', 'Sad', 'Upset'] as const;
+const DETECTION_API = 'http://127.0.0.1:8082/detect';
+const FRAME_INTERVAL_MS = 200; // ~5 fps
+const HISTORY_SIZE = 100;
+
+const emotionColors: Record<string, string> = {
+  Annoyed: '#FFC107',
+  Happiness: '#2ECC71',
+  Sad: '#3498DB',
+  Upset: '#E74C3C',
+};
+
+const emotionIcons: Record<string, React.ReactElement> = {
+  Happiness: <HappyIcon />,
+  Sad: <SadIcon />,
+  Annoyed: <AngryIcon />,
+  Upset: <SurprisedIcon />,
+};
+
 interface EmotionData {
   emotion: string;
   confidence: number;
   timestamp: Date;
 }
 
+interface EmotionHistoryEntry {
+  emotion: string;
+  confidence: number;
+}
+
+interface FaceResult {
+  emotion: string;
+  confidence: number;
+  box: { x: number; y: number; w: number; h: number };
+}
+
 const EmotionDetectionPage: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const emotionBufferRef = useRef<EmotionHistoryEntry[]>([]);
+  const detectionLoopRef = useRef<number | null>(null);
+
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [isPracticeMode, setIsPracticeMode] = useState(false);
   const [currentEmotion, setCurrentEmotion] = useState<EmotionData>({
-    emotion: 'Neutral',
+    emotion: '—',
     confidence: 0,
     timestamp: new Date(),
   });
-  const [targetEmotion, setTargetEmotion] = useState('Happy');
+  const [targetEmotion, setTargetEmotion] = useState('Happiness');
   const [emotionHistory, setEmotionHistory] = useState<EmotionData[]>([]);
   const [sensitivity, setSensitivity] = useState(50);
   const [showCalibration, setShowCalibration] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
+  const [isDetecting, setIsDetecting] = useState(false);
+  const [backendUp, setBackendUp] = useState(true);
 
-  const emotions = ['Happy', 'Sad', 'Angry', 'Surprised', 'Neutral', 'Fear', 'Disgust'];
-  const emotionColors: { [key: string]: string } = {
-    Happy: '#FFD700',
-    Sad: '#87CEEB',
-    Angry: '#FF6B6B',
-    Surprised: '#FF69B4',
-    Neutral: '#808080',
-    Fear: '#9370DB',
-    Disgust: '#90EE90',
-  };
-
-  const emotionIcons: { [key: string]: React.ReactElement } = {
-    Happy: <HappyIcon />,
-    Sad: <SadIcon />,
-    Angry: <AngryIcon />,
-    Surprised: <SurprisedIcon />,
-    Neutral: <NeutralIcon />,
-  };
+  // 100-frame averaged percentages
+  const [emotionPercentages, setEmotionPercentages] = useState<Record<string, number>>(
+    Object.fromEntries(CLASS_NAMES.map((c) => [c, 0]))
+  );
 
   useEffect(() => {
     if (isCameraOn) {
@@ -104,16 +125,6 @@ const EmotionDetectionPage: React.FC = () => {
       stopCamera();
     };
   }, [isCameraOn]);
-
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (isCameraOn && !isPracticeMode) {
-      interval = setInterval(() => {
-        detectEmotion();
-      }, 2000);
-    }
-    return () => clearInterval(interval);
-  }, [isCameraOn, isPracticeMode]);
 
   const startCamera = async () => {
     try {
@@ -132,28 +143,118 @@ const EmotionDetectionPage: React.FC = () => {
 
   const stopCamera = () => {
     if (stream) {
-      stream.getTracks().forEach(track => track.stop());
+      stream.getTracks().forEach((track) => track.stop());
       setStream(null);
     }
+    // Stop detection loop when camera turns off
+    if (detectionLoopRef.current !== null) {
+      clearInterval(detectionLoopRef.current);
+      detectionLoopRef.current = null;
+    }
+    setIsDetecting(false);
   };
 
-  const detectEmotion = () => {
-    // Simulate emotion detection
-    const randomEmotion = emotions[Math.floor(Math.random() * emotions.length)];
-    const randomConfidence = Math.floor(Math.random() * 30) + 70;
-    const newEmotionData: EmotionData = {
-      emotion: randomEmotion,
-      confidence: randomConfidence,
-      timestamp: new Date(),
+  // ── Frame capture ─────────────────────────────────────────────────────
+  const captureFrame = useCallback((): string | null => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas || video.readyState < 2) return null;
+    canvas.width = 320;
+    canvas.height = 240;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, 320, 240);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+    return dataUrl.split(',')[1];
+  }, []);
+
+  // ── 100-frame averaging ───────────────────────────────────────────────
+  const updateAverages = useCallback(() => {
+    const buffer = emotionBufferRef.current;
+    if (buffer.length === 0) return;
+
+    const counts: Record<string, number> = {};
+    let totalConf = 0;
+    for (const cls of CLASS_NAMES) counts[cls] = 0;
+
+    for (const entry of buffer) {
+      counts[entry.emotion] = (counts[entry.emotion] || 0) + entry.confidence;
+      totalConf += entry.confidence;
+    }
+
+    const percentages: Record<string, number> = {};
+    for (const cls of CLASS_NAMES) {
+      percentages[cls] = totalConf > 0 ? Math.round((counts[cls] / totalConf) * 100) : 0;
+    }
+    setEmotionPercentages(percentages);
+  }, []);
+
+  // ── Real AI detection ─────────────────────────────────────────────────
+  const runDetection = useCallback(async () => {
+    const frame = captureFrame();
+    if (!frame) return;
+
+    try {
+      const resp = await fetch(DETECTION_API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ frame }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      setBackendUp(true);
+
+      const data: { faces: FaceResult[] } = await resp.json();
+
+      if (data.faces.length > 0) {
+        const best = data.faces.reduce((a, b) => (a.confidence > b.confidence ? a : b));
+        const newData: EmotionData = {
+          emotion: best.emotion,
+          confidence: Math.round(best.confidence * 100),
+          timestamp: new Date(),
+        };
+        setCurrentEmotion(newData);
+        setEmotionHistory((prev) => [...prev.slice(-(HISTORY_SIZE - 1)), newData]);
+
+        // Push to 100-frame buffer
+        const buffer = emotionBufferRef.current;
+        buffer.push({ emotion: best.emotion, confidence: best.confidence });
+        if (buffer.length > HISTORY_SIZE) buffer.shift();
+        updateAverages();
+      }
+    } catch (err) {
+      console.warn('Emotion detection request failed:', err);
+      setBackendUp(false);
+    }
+  }, [captureFrame, updateAverages]);
+
+  // Start / stop detection loop
+  useEffect(() => {
+    if (isDetecting && isCameraOn) {
+      const loop = window.setInterval(runDetection, FRAME_INTERVAL_MS);
+      detectionLoopRef.current = loop;
+    } else if (detectionLoopRef.current !== null) {
+      clearInterval(detectionLoopRef.current);
+      detectionLoopRef.current = null;
+    }
+    return () => {
+      if (detectionLoopRef.current !== null) clearInterval(detectionLoopRef.current);
     };
-    setCurrentEmotion(newEmotionData);
-    setEmotionHistory(prev => [...prev.slice(-29), newEmotionData]);
+  }, [isDetecting, isCameraOn, runDetection]);
+
+  const handleToggleDetection = () => {
+    if (!isDetecting) {
+      // Reset on start
+      emotionBufferRef.current = [];
+      setEmotionHistory([]);
+      setEmotionPercentages(Object.fromEntries(CLASS_NAMES.map((c) => [c, 0])));
+    }
+    setIsDetecting(!isDetecting);
   };
 
   const handlePractice = () => {
     setIsPracticeMode(!isPracticeMode);
     if (!isPracticeMode) {
-      setTargetEmotion(emotions[Math.floor(Math.random() * emotions.length)]);
+      setTargetEmotion(CLASS_NAMES[Math.floor(Math.random() * CLASS_NAMES.length)]);
     }
   };
 
@@ -171,36 +272,24 @@ const EmotionDetectionPage: React.FC = () => {
     }
   };
 
-  const getEmotionDistribution = () => {
-    const distribution: { [key: string]: number } = {};
-    emotions.forEach(emotion => {
-      distribution[emotion] = 0;
-    });
-    emotionHistory.forEach(data => {
-      if (distribution[data.emotion] !== undefined) {
-        distribution[data.emotion]++;
-      }
-    });
-    return distribution;
-  };
-
+  // ── Chart data ────────────────────────────────────────────────────────
   const pieData = {
-    labels: emotions,
+    labels: [...CLASS_NAMES],
     datasets: [
       {
-        data: Object.values(getEmotionDistribution()),
-        backgroundColor: emotions.map(e => emotionColors[e]),
+        data: CLASS_NAMES.map((c) => emotionPercentages[c]),
+        backgroundColor: CLASS_NAMES.map((c) => emotionColors[c]),
         borderWidth: 1,
       },
     ],
   };
 
   const lineData = {
-    labels: emotionHistory.slice(-10).map((_, i) => `${i + 1}s`),
+    labels: emotionHistory.slice(-30).map((_, i) => `${i + 1}`),
     datasets: [
       {
         label: 'Confidence',
-        data: emotionHistory.slice(-10).map(d => d.confidence),
+        data: emotionHistory.slice(-30).map((d) => d.confidence),
         borderColor: '#71B89A',
         backgroundColor: 'rgba(113, 184, 154, 0.1)',
         tension: 0.4,
@@ -220,9 +309,17 @@ const EmotionDetectionPage: React.FC = () => {
 
   return (
     <Box>
-      <Typography variant="h4" sx={{ mb: 3, fontWeight: 600, color: '#333' }}>
-        Emotion Detection
-      </Typography>
+      {/* Hidden canvas for frame capture */}
+      <canvas ref={canvasRef} style={{ display: 'none' }} />
+
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+        <Typography variant="h4" sx={{ fontWeight: 600, color: '#333' }}>
+          Emotion Detection
+        </Typography>
+        {!backendUp && (
+          <Chip label="AI Server Offline — start server on port 8082" color="error" size="small" />
+        )}
+      </Box>
 
       <Grid container spacing={3}>
         {/* Camera Feed */}
@@ -283,16 +380,30 @@ const EmotionDetectionPage: React.FC = () => {
                       transform: 'scaleX(-1)',
                     }}
                   />
-                  {currentEmotion.emotion && (
+                  {currentEmotion.emotion !== '—' && (
                     <Chip
                       label={`${currentEmotion.emotion} ${currentEmotion.confidence}%`}
                       sx={{
                         position: 'absolute',
                         top: 20,
                         right: 20,
-                        backgroundColor: emotionColors[currentEmotion.emotion],
+                        backgroundColor: emotionColors[currentEmotion.emotion] || '#888',
                         color: 'white',
                         fontWeight: 'bold',
+                      }}
+                    />
+                  )}
+                  {isDetecting && (
+                    <Chip
+                      label="AI Active"
+                      size="small"
+                      sx={{
+                        position: 'absolute',
+                        top: 20,
+                        left: 20,
+                        backgroundColor: '#4CAF50',
+                        color: 'white',
+                        fontWeight: 600,
                       }}
                     />
                   )}
@@ -312,18 +423,18 @@ const EmotionDetectionPage: React.FC = () => {
               </Button>
               <Button
                 variant="contained"
-                startIcon={isRecording ? <StopIcon /> : <PlayIcon />}
-                onClick={() => setIsRecording(!isRecording)}
+                startIcon={isDetecting ? <StopIcon /> : <PlayIcon />}
+                onClick={handleToggleDetection}
                 disabled={!isCameraOn}
                 fullWidth
                 sx={{
-                  backgroundColor: isRecording ? '#f44336' : '#71B89A',
+                  backgroundColor: isDetecting ? '#f44336' : '#71B89A',
                   '&:hover': {
-                    backgroundColor: isRecording ? '#d32f2f' : '#5A9A7F',
+                    backgroundColor: isDetecting ? '#d32f2f' : '#5A9A7F',
                   },
                 }}
               >
-                {isRecording ? 'Stop Recording' : 'Start Recording'}
+                {isDetecting ? 'Stop Detection' : 'Start Detection'}
               </Button>
             </Box>
 
@@ -345,7 +456,7 @@ const EmotionDetectionPage: React.FC = () => {
           </Paper>
         </Grid>
 
-        {/* Current Detection */}
+        {/* Current Detection + Emotion Distribution */}
         <Grid item xs={12} md={6}>
           <Paper sx={{ p: 3, height: '100%' }}>
             <Typography variant="h6" sx={{ mb: 2, color: '#71B89A', fontWeight: 600 }}>
@@ -361,12 +472,12 @@ const EmotionDetectionPage: React.FC = () => {
                       height: 100,
                       margin: '0 auto 1rem',
                       borderRadius: '50%',
-                      backgroundColor: emotionColors[currentEmotion.emotion] || '#ccc',
+                      backgroundColor: `${emotionColors[currentEmotion.emotion] || '#ccc'}30`,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       fontSize: '3rem',
-                      color: 'white',
+                      color: emotionColors[currentEmotion.emotion] || '#ccc',
                     }}
                   >
                     {emotionIcons[currentEmotion.emotion] || <NeutralIcon />}
@@ -390,6 +501,43 @@ const EmotionDetectionPage: React.FC = () => {
                     Confidence: {currentEmotion.confidence}%
                   </Typography>
                 </Box>
+              </CardContent>
+            </Card>
+
+            {/* Emotion Distribution Bars (100-frame avg) */}
+            <Card sx={{ backgroundColor: '#f5f5f5', mb: 3 }}>
+              <CardContent>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>
+                  Emotion Distribution
+                  <Typography variant="caption" sx={{ ml: 1, color: 'text.secondary' }}>
+                    (last {HISTORY_SIZE} frames)
+                  </Typography>
+                </Typography>
+                {CLASS_NAMES.map((cls) => (
+                  <Box key={cls} sx={{ mb: 1.5 }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 600, color: emotionColors[cls] }}>
+                        {cls}
+                      </Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                        {emotionPercentages[cls]}%
+                      </Typography>
+                    </Box>
+                    <LinearProgress
+                      variant="determinate"
+                      value={emotionPercentages[cls]}
+                      sx={{
+                        height: 10,
+                        borderRadius: 5,
+                        backgroundColor: '#e0e0e0',
+                        '& .MuiLinearProgress-bar': {
+                          backgroundColor: emotionColors[cls],
+                          borderRadius: 5,
+                        },
+                      }}
+                    />
+                  </Box>
+                ))}
               </CardContent>
             </Card>
 
@@ -443,7 +591,9 @@ const EmotionDetectionPage: React.FC = () => {
                     <Button
                       variant="outlined"
                       startIcon={<RefreshIcon />}
-                      onClick={() => setTargetEmotion(emotions[Math.floor(Math.random() * emotions.length)])}
+                      onClick={() =>
+                        setTargetEmotion(CLASS_NAMES[Math.floor(Math.random() * CLASS_NAMES.length)])
+                      }
                       sx={{ mt: 2 }}
                     >
                       New Emotion

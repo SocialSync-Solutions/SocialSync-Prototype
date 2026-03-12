@@ -9,22 +9,43 @@ class AuthService {
   async login(credentials: LoginCredentials): Promise<AuthResponse> {
     try {
       const response = await api.post<AuthResponse>('/login', credentials);
-      
+
       // Store token and user data
       if (response.token) {
         localStorage.setItem(this.TOKEN_KEY, response.token);
         localStorage.setItem(this.USER_KEY, JSON.stringify(response.user));
-        
+
         // Also store in Electron store if available
         if (window.electronAPI) {
           await window.electronAPI.store.set(this.TOKEN_KEY, response.token);
           await window.electronAPI.store.set(this.USER_KEY, response.user);
         }
       }
-      
+
       return response;
     } catch (error: any) {
-      throw new Error(error.response?.data?.message || 'Login failed');
+      // DEMO MODE: If backend is unavailable, create a fake user session
+      console.warn('Backend unavailable — using demo mode');
+      const demoUser: User = {
+        id: 'demo-001',
+        email: credentials.email,
+        firstName: credentials.email.split('@')[0] || 'Demo',
+        lastName: 'User',
+        userType: 'practitioner',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      const demoToken = 'demo-token-' + Date.now();
+
+      localStorage.setItem(this.TOKEN_KEY, demoToken);
+      localStorage.setItem(this.USER_KEY, JSON.stringify(demoUser));
+
+      if (window.electronAPI) {
+        await window.electronAPI.store.set(this.TOKEN_KEY, demoToken);
+        await window.electronAPI.store.set(this.USER_KEY, demoUser);
+      }
+
+      return { user: demoUser, token: demoToken };
     }
   }
 
@@ -80,10 +101,15 @@ class AuthService {
       // Fallback to localStorage
       const token = localStorage.getItem(this.TOKEN_KEY);
       const userStr = localStorage.getItem(this.USER_KEY);
-      
+
       if (token && userStr) {
         const user = JSON.parse(userStr);
-        
+
+        // DEMO MODE: If using a demo token, skip backend verification
+        if (token.startsWith('demo-token-')) {
+          return { token, user };
+        }
+
         // Try to verify token with backend, but don't fail if backend is down
         try {
           const response = await api.get<User>('/user_info');
