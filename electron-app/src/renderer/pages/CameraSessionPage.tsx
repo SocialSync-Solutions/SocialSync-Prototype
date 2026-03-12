@@ -21,14 +21,22 @@ import {
   Home as HomeIcon,
   Refresh as RefreshIcon,
   Psychology as EmotionIcon,
+  TrendingUp as TransitionIcon,
 } from '@mui/icons-material';
 import { motion } from 'framer-motion';
+import { v4 as uuidv4 } from 'uuid';
 
 // ── Types ─────────────────────────────────────────────────────────────────
 interface FaceResult {
   emotion: string;
   confidence: number;
-  box: { x: number; y: number; w: number; h: number };
+  box: { x: number; y: number; w: number; h: number } | null;
+  raw_probs?: Record<string, number>;
+  smoothed_probs?: Record<string, number>;
+  smoothed_emotion?: string;
+  smoothed_confidence?: number;
+  transition_score?: number;
+  transition_active?: boolean;
 }
 
 interface EmotionHistoryEntry {
@@ -47,6 +55,7 @@ const EMOTION_COLORS: Record<string, string> = {
 };
 
 const DETECTION_API = 'http://127.0.0.1:8082/detect';
+const SESSION_RESET_API = 'http://127.0.0.1:8082/session/reset';
 const FRAME_INTERVAL_MS = 200; // send ~5 frames/sec to avoid overloading
 const HISTORY_SIZE = 100;
 
@@ -55,8 +64,9 @@ const CameraSessionPage: React.FC = () => {
   const navigate = useNavigate();
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const emotionHistoryRef = useRef<EmotionHistoryEntry[]>([]);
   const detectionLoopRef = useRef<number | null>(null);
+  const sessionIdRef = useRef<string>('');
+  const emotionHistoryRef = useRef<EmotionHistoryEntry[]>([]);
 
   const [isRecording, setIsRecording] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);
@@ -64,16 +74,17 @@ const CameraSessionPage: React.FC = () => {
   const [sessionTime, setSessionTime] = useState(0);
   const [stream, setStream] = useState<MediaStream | null>(null);
 
-  // Real-time detection state (latest single frame)
+  // Real-time detection state
   const [detectedEmotion, setDetectedEmotion] = useState('—');
   const [emotionConfidence, setEmotionConfidence] = useState(0);
   const [faceBoxes, setFaceBoxes] = useState<FaceResult[]>([]);
+  const [transitionActive, setTransitionActive] = useState(false);
 
   // 100-frame averaged percentages
   const [emotionPercentages, setEmotionPercentages] = useState<Record<string, number>>(
     Object.fromEntries(CLASS_NAMES.map((c) => [c, 0]))
   );
-  const [avgConfidence, setAvgConfidence] = useState(0);
+  const [smoothedConfidence, setSmoothedConfidence] = useState(0);
   const [totalDetections, setTotalDetections] = useState(0);
   const [backendUp, setBackendUp] = useState(true);
 
@@ -149,7 +160,7 @@ const CameraSessionPage: React.FC = () => {
     return dataUrl.split(',')[1];
   }, []);
 
-  // ── 100-frame averaging (matches your Python deque logic) ─────────────
+  // ── 100-frame averaging ─────────────────────────────────────────────
   const updateAverages = useCallback(() => {
     const history = emotionHistoryRef.current;
     if (history.length === 0) return;
@@ -169,7 +180,7 @@ const CameraSessionPage: React.FC = () => {
     }
 
     setEmotionPercentages(percentages);
-    setAvgConfidence(Math.round((totalConf / history.length) * 100));
+    setSmoothedConfidence(Math.round((totalConf / history.length) * 100));
   }, []);
 
   // ── Detection loop ────────────────────────────────────────────────────
@@ -181,27 +192,34 @@ const CameraSessionPage: React.FC = () => {
       const resp = await fetch(DETECTION_API, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ frame }),
+        body: JSON.stringify({ frame, session_id: sessionIdRef.current }),
       });
 
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       setBackendUp(true);
 
       const data: { faces: FaceResult[] } = await resp.json();
-      setFaceBoxes(data.faces);
+      setFaceBoxes(data.faces.filter((f) => f.box !== null));
 
       if (data.faces.length > 0) {
-        // Use highest-confidence face
-        const best = data.faces.reduce((a, b) => (a.confidence > b.confidence ? a : b));
-        setDetectedEmotion(best.emotion);
-        setEmotionConfidence(Math.round(best.confidence * 100));
+        const best = data.faces.reduce((a, b) =>
+          (a.smoothed_confidence ?? a.confidence) > (b.smoothed_confidence ?? b.confidence) ? a : b
+        );
+
+        // Use smoothed values from PID controller
+        const emotion = best.smoothed_emotion ?? best.emotion;
+        const confidence = best.smoothed_confidence ?? best.confidence;
+
+        setDetectedEmotion(emotion);
+        setEmotionConfidence(Math.round(confidence * 100));
+        setSmoothedConfidence(Math.round(confidence * 100));
+        setTransitionActive(best.transition_active ?? false);
         setTotalDetections((p) => p + 1);
 
-        // Push to history (keep last HISTORY_SIZE)
+        // Push to history buffer for distribution bars
         const history = emotionHistoryRef.current;
-        history.push({ emotion: best.emotion, confidence: best.confidence });
+        history.push({ emotion, confidence });
         if (history.length > HISTORY_SIZE) history.shift();
-
         updateAverages();
       }
     } catch (err) {
@@ -227,14 +245,25 @@ const CameraSessionPage: React.FC = () => {
   // ── Session controls ──────────────────────────────────────────────────
   const handleStartStop = () => {
     if (!isRecording) {
-      // Reset on start
+      // Generate new session ID and reset state
+      sessionIdRef.current = uuidv4();
+      emotionHistoryRef.current = [];
       setSessionTime(0);
       setTotalDetections(0);
       setDetectedEmotion('—');
       setEmotionConfidence(0);
-      emotionHistoryRef.current = [];
+      setSmoothedConfidence(0);
+      setTransitionActive(false);
       setEmotionPercentages(Object.fromEntries(CLASS_NAMES.map((c) => [c, 0])));
-      setAvgConfidence(0);
+    } else {
+      // Stop: reset server-side PID session
+      if (sessionIdRef.current) {
+        fetch(SESSION_RESET_API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session_id: sessionIdRef.current }),
+        }).catch(() => {});
+      }
     }
     setIsRecording(!isRecording);
   };
@@ -242,8 +271,17 @@ const CameraSessionPage: React.FC = () => {
   const handleReset = () => {
     emotionHistoryRef.current = [];
     setEmotionPercentages(Object.fromEntries(CLASS_NAMES.map((c) => [c, 0])));
-    setAvgConfidence(0);
+    setSmoothedConfidence(0);
     setTotalDetections(0);
+    // Reset server-side PID
+    if (sessionIdRef.current) {
+      fetch(SESSION_RESET_API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionIdRef.current }),
+      }).catch(() => {});
+      sessionIdRef.current = uuidv4();
+    }
   };
 
   const formatTime = (seconds: number) => {
@@ -285,6 +323,15 @@ const CameraSessionPage: React.FC = () => {
                 Camera Working Session
               </Typography>
               <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+                {transitionActive && (
+                  <Chip
+                    icon={<TransitionIcon />}
+                    label="Emotion Transition"
+                    color="warning"
+                    size="small"
+                    sx={{ fontWeight: 600 }}
+                  />
+                )}
                 {!backendUp && (
                   <Chip
                     label="AI Server Offline"
@@ -343,9 +390,11 @@ const CameraSessionPage: React.FC = () => {
                   {/* Face bounding box overlay */}
                   {faceBoxes.map((face, i) => {
                     const video = videoRef.current;
-                    if (!video) return null;
+                    if (!video || !face.box) return null;
                     const scaleX = video.clientWidth / 320;
                     const scaleY = video.clientHeight / 240;
+                    const displayEmotion = face.smoothed_emotion ?? face.emotion;
+                    const displayConf = face.smoothed_confidence ?? face.confidence;
                     return (
                       <Box
                         key={i}
@@ -356,7 +405,7 @@ const CameraSessionPage: React.FC = () => {
                           top: face.box.y * scaleY,
                           width: face.box.w * scaleX,
                           height: face.box.h * scaleY,
-                          border: `2px solid ${getEmotionColor(face.emotion)}`,
+                          border: `2px solid ${getEmotionColor(displayEmotion)}`,
                           borderRadius: 1,
                           pointerEvents: 'none',
                         }}
@@ -366,7 +415,7 @@ const CameraSessionPage: React.FC = () => {
                             position: 'absolute',
                             top: -24,
                             left: 0,
-                            backgroundColor: getEmotionColor(face.emotion),
+                            backgroundColor: getEmotionColor(displayEmotion),
                             color: '#fff',
                             px: 1,
                             py: 0.25,
@@ -376,7 +425,7 @@ const CameraSessionPage: React.FC = () => {
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          {face.emotion} {Math.round(face.confidence * 100)}%
+                          {displayEmotion} {Math.round(displayConf * 100)}%
                         </Typography>
                       </Box>
                     );
@@ -485,7 +534,7 @@ const CameraSessionPage: React.FC = () => {
                   </Box>
                 </Card>
 
-                {/* 100-frame averaged emotion distribution */}
+                {/* Smoothed emotion distribution from PID */}
                 <Card sx={{ p: 3, mb: 3 }}>
                   <Typography variant="h6" sx={{ mb: 2, fontWeight: 600 }}>
                     Emotion Distribution
@@ -522,7 +571,7 @@ const CameraSessionPage: React.FC = () => {
 
                   <Box sx={{ mt: 2, textAlign: 'center' }}>
                     <Typography variant="body2" color="text.secondary">
-                      Average Confidence: <strong>{avgConfidence}%</strong>
+                      Smoothed Confidence: <strong>{smoothedConfidence}%</strong>
                     </Typography>
                   </Box>
                 </Card>
@@ -541,12 +590,6 @@ const CameraSessionPage: React.FC = () => {
                     <Box>
                       <Typography variant="body2" color="text.secondary">Total Detections</Typography>
                       <Typography variant="h6">{totalDetections}</Typography>
-                    </Box>
-                    <Box>
-                      <Typography variant="body2" color="text.secondary">Frames in Buffer</Typography>
-                      <Typography variant="h6">
-                        {emotionHistoryRef.current.length} / {HISTORY_SIZE}
-                      </Typography>
                     </Box>
                   </Box>
 

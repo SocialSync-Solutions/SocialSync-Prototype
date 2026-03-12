@@ -12,6 +12,9 @@ import tensorflow as tf
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 
+from pid_controller import EmotionPIDController
+from session_store import SessionStore
+
 app = Flask(__name__)
 CORS(app)
 
@@ -32,6 +35,9 @@ print("Model loaded successfully")
 
 CLASS_NAMES = ["Annoyed", "Happiness", "Sad", "Upset"]
 
+# ── Session store for PID controllers ──────────────────────────────────────
+session_store = SessionStore()
+
 
 def preprocess(face_img):
     """Resize to 48x48 RGB and normalise to [0, 1]."""
@@ -44,12 +50,15 @@ def preprocess(face_img):
 @app.route("/detect", methods=["POST"])
 def detect():
     """
-    Accepts JSON: { "frame": "<base64 JPEG>" }
-    Returns JSON: { "faces": [ { "emotion", "confidence", "box": {x,y,w,h} } ] }
+    Accepts JSON: { "frame": "<base64 JPEG>", "session_id": "optional-uuid", "pid_config": {...} }
+    Returns JSON with raw_probs always, plus smoothed fields when session_id is provided.
     """
     data = request.get_json(silent=True)
     if not data or "frame" not in data:
         return jsonify({"error": "Missing 'frame' field"}), 400
+
+    session_id = data.get("session_id")
+    pid_config = data.get("pid_config", {})
 
     # Decode base64 → image
     try:
@@ -65,6 +74,11 @@ def detect():
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     faces_rect = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4)
 
+    # Get PID controller if session_id provided
+    controller = None
+    if session_id:
+        controller = session_store.get_or_create(session_id, **pid_config)
+
     faces = []
     if len(faces_rect) > 0:
         for (x, y, w, h) in faces_rect:
@@ -73,15 +87,70 @@ def detect():
             prediction = model.predict(tf.expand_dims(processed, axis=0), verbose=0)[0]
             idx = int(np.argmax(prediction))
             conf = float(np.max(prediction))
-            faces.append(
-                {
-                    "emotion": CLASS_NAMES[idx],
-                    "confidence": round(conf, 4),
-                    "box": {"x": int(x), "y": int(y), "w": int(w), "h": int(h)},
-                }
-            )
+
+            # Build raw_probs dict
+            raw_probs = {CLASS_NAMES[i]: round(float(prediction[i]), 4) for i in range(len(CLASS_NAMES))}
+
+            face_data = {
+                "emotion": CLASS_NAMES[idx],
+                "confidence": round(conf, 4),
+                "box": {"x": int(x), "y": int(y), "w": int(w), "h": int(h)},
+                "raw_probs": raw_probs,
+            }
+
+            # PID smoothing + prediction if session active
+            if controller:
+                pid_result = controller.update(prediction)
+                face_data.update(pid_result)
+                face_data.update(controller.predict_next())
+
+            faces.append(face_data)
+    else:
+        # No face detected — if session active, decay toward uniform
+        if controller:
+            pid_result = controller.handle_no_face()
+            pid_result.update(controller.predict_next())
+            # Return a virtual face entry with no box but smoothed data
+            faces.append({
+                "emotion": "none",
+                "confidence": 0,
+                "box": None,
+                "raw_probs": {c: 0.25 for c in CLASS_NAMES},
+                **pid_result,
+            })
 
     return jsonify({"faces": faces})
+
+
+@app.route("/session/reset", methods=["POST"])
+def session_reset():
+    """Reset or remove a PID session."""
+    data = request.get_json(silent=True)
+    if not data or "session_id" not in data:
+        return jsonify({"error": "Missing 'session_id'"}), 400
+    session_store.remove(data["session_id"])
+    return jsonify({"status": "ok"})
+
+
+@app.route("/session/config", methods=["POST"])
+def session_config():
+    """Update PID parameters for an existing session."""
+    data = request.get_json(silent=True)
+    if not data or "session_id" not in data:
+        return jsonify({"error": "Missing 'session_id'"}), 400
+
+    controller = session_store.get(data["session_id"])
+    if not controller:
+        return jsonify({"error": "Session not found"}), 404
+
+    params = {}
+    for key in ("kp", "ki", "kd", "alpha", "transition_threshold", "transition_boost"):
+        if key in data:
+            params[key] = float(data[key])
+    if params:
+        controller.set_params(**params)
+
+    return jsonify({"status": "ok", "updated": list(params.keys())})
 
 
 @app.route("/health", methods=["GET"])
